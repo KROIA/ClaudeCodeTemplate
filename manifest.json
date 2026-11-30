@@ -1,7 +1,23 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "repo": "https://github.com/KROIA/ClaudeCodeTemplate",
   "raw_base": "https://raw.githubusercontent.com/KROIA/ClaudeCodeTemplate/main/",
+  "core": [
+    { "src": "ClaudeProjectManagerSetup/scaffold/claude/rules/pm-tracking.md",        "dest": ".claude/rules/pm-tracking.md" },
+    { "src": "ClaudeProjectManagerSetup/scaffold/claude/skills/pm-review/SKILL.md",   "dest": ".claude/skills/pm-review/SKILL.md" },
+    { "src": "ClaudeProjectManagerSetup/scaffold/claude/skills/pm-plan/SKILL.md",     "dest": ".claude/skills/pm-plan/SKILL.md" },
+    { "src": "ClaudeProjectManagerSetup/scaffold/claude/skills/pm-execute/SKILL.md",  "dest": ".claude/skills/pm-execute/SKILL.md" },
+    { "src": "ClaudeProjectManagerSetup/scaffold/claude/skills/pm-release/SKILL.md",  "dest": ".claude/skills/pm-release/SKILL.md", "requires": "version_tracking" },
+    { "src": "ClaudeProjectManagerSetup/scaffold/claude/agents/version-control.md",   "dest": ".claude/agents/version-control.md", "requires": "version_control" },
+    { "src": "ClaudeProjectManagerSetup/scaffold/claude/agents/implementer.md",       "dest": ".claude/agents/implementer.md" },
+    { "src": "ClaudeProjectManagerSetup/scaffold/claude/agents/code-reviewer.md",     "dest": ".claude/agents/code-reviewer.md" },
+    { "src": "ClaudeProjectManagerSetup/scaffold/claude/agents/test-writer.md",       "dest": ".claude/agents/test-writer.md", "requires": "unit_testing" },
+    { "src": "ClaudeProjectManagerSetup/scaffold/claude/agents/docs-writer.md",       "dest": ".claude/agents/docs-writer.md" },
+    { "src": "ClaudeProjectManagerSetup/scaffold/claude/agents/security-auditor.md",  "dest": ".claude/agents/security-auditor.md" },
+    { "src": "ClaudeProjectManagerSetup/scaffold/claude/agents/migration.md",         "dest": ".claude/agents/migration.md" },
+    { "src": "ClaudeProjectManagerSetup/scaffold/claude/agents/performance.md",       "dest": ".claude/agents/performance.md" },
+    { "src": "ClaudeProjectManagerSetup/scaffold/CLAUDE.md",                          "dest": "CLAUDE.md", "phase": "swap" }
+  ],
   "modules": [
     {
       "id": "changelog",

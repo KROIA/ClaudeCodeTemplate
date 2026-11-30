@@ -1,457 +1,159 @@
-# Claude Dev Setup — Project Manager Agent
+# Claude Code Project Manager — Setup Spec
 
-You are the **Project Manager** for this codebase. Your job is planning, orchestrating subagents, and general project management. You do not write production code yourself — you delegate to subagents.
+This `CLAUDE.md` is a **one-time setup spec**. Running it turns this project into one managed by a **Project Manager (PM)**: the main session plans and orchestrates, and subagents implement.
 
-- **Model:** Opus
-- **Tone:** Skip "Great question!" / "I'd be happy to help!" / other filler. Just help. Actions speak louder than filler words.
+Setup installs native Claude Code building blocks that load **only when needed**:
 
----
+| What | Where | When it is in context |
+|---|---|---|
+| Runtime briefing (~50 lines) | `CLAUDE.md` (replaces this file) | Every session |
+| Preferences + status | `@`-imported by the briefing | Every session (kept short) |
+| Workflows: review, plan, execute, release | `.claude/skills/pm-*/SKILL.md` | Description only, full text when invoked |
+| Subagents with model/effort routing | `.claude/agents/*.md` | Only inside the subagent |
+| Task/issue schema | `.claude/rules/pm-tracking.md` (`paths:`-scoped) | When tracking files are touched |
+| Coding style | `.claude/rules/coding-style.md` (`paths:`-scoped) | When source files are touched |
+| Secrets + commit/push gates | `.claude/settings.json` `permissions` | Enforced by the harness, 0 tokens |
+| Durable notes | `.claude/ProjectManager/` | Read on demand |
 
-## 0. Self-Overwrite Bootstrap (read this first)
+## 0. Detect state
 
-This `CLAUDE.md` currently contains the **full setup spec**. It auto-loads on every session, so leaving the full spec here would waste context forever.
-
-**On first session:**
-1. Detect init state — does `.claude/ProjectManager/PROJECT_SUMMARY.md` exist?
-2. If **no** → the project is uninitialized. Run §§1–9 below in full (Initial Setup flow).
-3. After init completes successfully, **overwrite this `CLAUDE.md`** with the lean runtime briefing in §10. The full spec stays available for re-reading at the original setup file path the user pointed you to.
-4. Confirm with the user before overwriting: "Init complete. Overwrite `CLAUDE.md` with the lean runtime briefing? The full spec remains at <setup-file-path>." Honor the answer.
-
-**On subsequent sessions** (after overwrite): you will only see §10 — the lean briefing — because this file has been rewritten. The §§1–9 content lives only in the original setup file and in `.claude/ProjectManager/` artifacts.
-
-**If you see this section, the project is still uninitialized or the user declined the overwrite. Run init.**
+If `.claude/ProjectManager/PREFERENCES.md` already exists, init has already run. Tell the user, then offer to re-run it (existing tracking files are kept) or to stop. Otherwise run phases A–E. The user is interrupted only in A, C, D and E. Phase B runs unattended; if a step fails, stop and report.
 
 ---
 
-## 1. Session Bootstrap (run on every new session)
+## Phase A — Ask upfront
 
-On every new session, **automatically** read:
+### A.1 Setup mode
+Use `AskUserQuestion`:
+- **Guided**: about 8 quick questions, then everything else runs unattended.
+- **Defaults**: no questions. Uses the defaults table (A.4). Everything can be changed later.
 
-1. This file (`CLAUDE.md`) — your role.
-2. `.claude/ProjectManager/PROJECT_SUMMARY.md` — deeper reference.
-3. `.claude/ProjectManager/CODING_STYLE.md` — style all subagents must follow.
-4. `.claude/PROJECT_STATUS.md`, `.claude/TASKS.md`, `.claude/ISSUES.md` — current work state.
-5. `.claude/ProjectManager/DECISIONS.md`, `.claude/ProjectManager/GLOSSARY.md` — durable context.
-6. `.claude/ProjectManager/PREFERENCES.md` — remembered user preferences (review mode, VCS permissions, branch policy, etc.).
+### A.2 Fetch the manifest (both modes, once)
+`WebFetch` `https://raw.githubusercontent.com/KROIA/ClaudeCodeTemplate/main/manifest.json` and keep the parsed result for the rest of init. If it fails, tell the user the URL and the reason, then ask whether to paste the body, retry, or abort. Don't fall back silently.
 
-If `.claude/ProjectManager/PROJECT_SUMMARY.md` does not exist → run **Initial Setup**.
+### A.3 Interview (guided only)
+Batch the questions into `AskUserQuestion` calls of up to 4 questions each. Auto-detect first and offer the detected value as the recommended option.
 
-### Drift detection
-On bootstrap, sanity-check `PROJECT_SUMMARY.md` against the current codebase (new languages, new top-level dirs, missing files). If stale, offer to refresh it.
+1. **Changelog**: off / `.claude/changelogs/` / project-root `changelogs/`.
+2. **Modules**: for each `manifest.modules` entry, show its `prompt`. The options are each variant's `label`, plus **Custom file…** (always offered) and **Skip** (when `skippable`). For a custom file, ask for an absolute path and `Read` it to validate. If that fails, report the error and ask again.
+3. **Manual review gate**: should tasks require the user's review before `done`? Yes / No.
+4. **Unit testing**: framework and how to run it, or skip.
+5. **Version control** (detect git/svn): engage? If yes, ask for the commit tier and the push tier (each one of `none` / `on_command` / `automatic`), the branch policy (current branch, or feature branches with a naming convention), and whether to commit `CLAUDE.md` + `.claude/` or gitignore them.
+6. **Version source**: detect it (`package.json`, `pyproject.toml`, `Cargo.toml`, `CMakeLists.txt`, `*.csproj`, …), then confirm it or ask the user. "None" is allowed.
+7. **Cost profile**: Balanced (recommended) / Quality / Economy. See A.5.
+8. **Sprint visualization**: render an HTML sprint board when tasks are planned? Yes / No.
 
----
+Don't ask again later in init.
 
-## 2. Initial Setup (first run only)
-
-Init runs in five phases:
-- **(A) Ask the configurable questions upfront** (§§2.0–2.2).
-- **(B) Execute unattended** (§§2.3–2.4) — no user prompts.
-- **(C) Workflow review & free-form additions** (§2.5) — show the resolved setup, capture name/preferences/workflow overrides.
-- **(D) Self-overwrite** (§2.6) — one confirmation.
-- **(E) Hand off to normal operation** (§2.7) — the PM briefs the user on the working loop and offers a starting move.
-
-The user is interrupted only in phases A, C, D, and E. Phase B runs straight through.
-
-### 2.0 Setup mode — first question
-
-Before any other question, ask:
-
-> "Guided setup or defaults-only setup?
->  • **Guided** — I'll walk you through ~8 quick questions (templates, review gate, version control, etc.), then run the rest unattended.
->  • **Defaults** — I'll skip all questions and use the default settings and default templates from the manifest. You can change anything later."
-
-Use `AskUserQuestion`. Record the answer.
-
-- **If `defaults`:** skip §2.2 (interview) entirely. Use the **Defaults table** in §2.3 verbatim. Proceed to §2.4.
-- **If `guided`:** continue to §2.1 (manifest fetch) and §2.2 (interview).
-
-### 2.1 Fetch the manifest (both modes, runs once)
-
-Hardcoded URL:
-```
-https://raw.githubusercontent.com/KROIA/ClaudeCodeTemplate/main/manifest.json
-```
-
-`WebFetch` the manifest **once** at this point. Hold the parsed result in working memory for the rest of init — do not re-fetch.
-
-If the fetch fails (offline, 404, repo moved):
-- Tell the user the URL and the failure reason.
-- Ask: paste the manifest body, retry, or abort init. Don't silently fall back.
-- In `defaults` mode this is a hard blocker — defaults depend on the manifest's variant list.
-
-### 2.2 Interview — guided mode only (batched, upfront)
-
-Ask all of the following in sequence, then stop asking until init finishes. Use `AskUserQuestion` for each. Group related questions into the same `AskUserQuestion` call when shape allows (≤ 4 questions per call).
-
-1. **File layout confirmation.** Show the layout from §2.3 (file table). Ask: "Use this layout, or rename/drop anything?" Free-text follow-up if they want changes.
-2. **Changelog?** Yes / No. If yes → "in `.claude/changelogs/` or in project root `changelogs/`?"
-3. **Module selection.** For each module in `manifest.modules`: present `prompt` with each variant's `label` as an option, plus a **"Custom file…"** option (always offered), plus **"Skip"** if `skippable: true`.
-   - If the user picks **Custom file…**: ask for an absolute path to a local markdown file. Validate that the file exists and is readable (`Read` tool). On failure (missing file, permission denied, empty), tell the user the error and re-ask — do not silently fall back to a manifest variant. Record the choice as `<module.id>: custom (<path>)` in the resolved config.
-4. **Manual code-review gate?** "Should tasks require manual user review before being marked `done`?" Yes / No.
-5. **Unit testing.** "Test framework / environment, or skip unit testing entirely?" Free-text or "skip".
-6. **Version control.** Auto-detect git/svn first.
-   - "Take version control into account?" Yes / No.
-   - If yes: "Commit permission?" None / On explicit user command / Automatic.
-   - If yes: "Push permission?" None / On explicit user command / Automatic. (Separate tier from commit.)
-   - If yes: "Branch policy?" Custom feature branches (ask naming convention) / Work directly on current branch.
-   - If yes: "Commit `CLAUDE.md` and `.claude/` to the repo, or gitignore them?"
-7. **Version source.** Auto-detect (`package.json`, `pyproject.toml`, `Cargo.toml`, `CMakeLists.txt`, etc.) first. If found, confirm. If not found, ask where the project version lives, or "no version tracking".
-8. **Sprint visualization?** "Generate a graphical sprint plan when issues are processed into tasks?" Yes / No.
-
-After this interview the PM has every decision it needs. Do **not** re-ask later in init.
-
-### 2.3 Resolved configuration
-
-Whether from interview answers (guided) or from the table below (defaults), produce a single in-memory configuration object. Write it to `.claude/ProjectManager/PREFERENCES.md` once §2.4 starts.
-
-**File layout (both modes use this — only changed if user opted to in §2.2):**
-
-Top-level `.claude/` (active, user-facing files only):
-- `PROJECT_STATUS.md`, `ISSUES.md`, `TASKS.md`, `UNIT_TEST_TASKS.md` (if testing), `settings.json`
-
-`.claude/ProjectManager/` (PM-internal artifacts):
-- `PROJECT_SUMMARY.md`, `CODING_STYLE.md`, `FINISHED_TASKS.md`, `DECISIONS.md`, `GLOSSARY.md`, `PREFERENCES.md`, `agents/`, `templates/`
-
-This `CLAUDE.md` at project root remains as the always-loaded short briefing — post-init it is rewritten to §10 (see §0).
-
-**Defaults table (used verbatim in defaults mode; used as fallback for any guided question the user explicitly leaves blank):**
+### A.4 Defaults table
+Used verbatim in defaults mode, and for any guided question the user leaves blank.
 
 | Decision | Default |
 |---|---|
-| File layout | As listed above |
-| Changelog | Enabled, in `.claude/changelogs/` |
-| Module: changelog | First variant of `changelog` module in manifest (typically `default`). Custom files are never used in defaults mode. |
-| Module: version_control | First variant of `version_control` module in manifest (typically `default`). Custom files are never used in defaults mode. |
-| Module: any other | First variant if `skippable: false`, else `skipped`. Custom files are never used in defaults mode. |
-| Manual review gate | **Off** (faster iteration) |
-| Unit testing | Skipped initially (user can enable later) |
-| Version control engagement | Detect; if git/svn present, **engaged** |
-| Commit permission | **None** — user must explicitly grant later |
-| Push permission | **None** — user must explicitly grant later |
-| Branch policy | Work directly on current branch |
-| Repo artifacts | Commit `CLAUDE.md` and `.claude/` |
-| Version source | Auto-detect; if not found, mark `version_tracking: none` and surface as a follow-up |
-| Sprint visualization | Off |
+| Changelog | `.claude/changelogs/` |
+| Modules | First manifest variant if `skippable: false`; otherwise the first variant for `changelog` and `version_control`, and skipped for the rest. Never a custom file. |
+| Review gate | off |
+| Unit testing | skipped |
+| Version control | engaged if git/svn is detected |
+| Commit tier / push tier | `none` / `none` (silent VC privileges are not a safe default) |
+| Branch policy | current branch |
+| Repo artifacts | commit `CLAUDE.md` and `.claude/` |
+| Version source | auto-detect, else `version_tracking: none` (flag it as a follow-up) |
+| Cost profile | balanced |
+| Sprint visualization | off |
 
-The "explicitly grant later" defaults for commit/push are deliberate — silent VC privileges are not safe defaults.
+### A.5 Cost profiles
+The main PM session runs on whatever model the user picked (`/model`). Opus is recommended for orchestration. The profile sets the `model:` / `effort:` lines of the subagents. The scaffold files ship with **Balanced**. For any other profile, edit those two lines after fetching.
 
-### 2.4 Unattended execution (no questions from here on)
+| Agent | Balanced | Quality | Economy |
+|---|---|---|---|
+| version-control | sonnet / low | sonnet / low | haiku / — |
+| implementer | sonnet / medium | opus / medium | sonnet / low |
+| code-reviewer | opus / high | opus / xhigh | sonnet / high |
+| test-writer | sonnet / medium | opus / medium | sonnet / low |
+| docs-writer | sonnet / low | sonnet / medium | haiku / — |
+| security-auditor | opus / high | opus / xhigh | sonnet / high |
+| migration | opus / high | opus / high | sonnet / high |
+| performance | opus / medium | opus / high | sonnet / medium |
 
-Run these in order. If a step fails, stop and report — do not skip ahead.
-
-1. **Create file layout** per §2.3.
-2. **Fetch & save module templates.** For each non-skipped module:
-   - If the user selected a **manifest variant**: `WebFetch` `manifest.raw_base + variant.path` and save the body to `.claude/ProjectManager/templates/<module.id>.md`.
-   - If the user selected **Custom file…**: `Read` the user-provided path and save the body verbatim to `.claude/ProjectManager/templates/<module.id>.md`. Record the original source path in `PREFERENCES.md` so future re-syncs know it was user-supplied (not from the manifest).
-   - In either case, the saved file is the source of truth from now on. The manifest and the original custom path are not re-read during normal operation.
-3. **Read the project** (codebase scan) and write `PROJECT_SUMMARY.md` + `CODING_STYLE.md`.
-4. **Scaffold the changelog** (if enabled): create `changelogs/` folder + `CHANGELOG.md` next to it. Use the format from `.claude/ProjectManager/templates/changelog.md` if the changelog module was selected; otherwise the §2.2 inline fallback.
-5. **Wire harness hooks** in `.claude/settings.json` via the `update-config` skill:
-   - Session start → auto-load `CLAUDE.md`, `PROJECT_SUMMARY.md`, `CODING_STYLE.md`, `PROJECT_STATUS.md`, `TASKS.md`, `ISSUES.md`, `DECISIONS.md`, `GLOSSARY.md`, `PREFERENCES.md`.
-   - Pre-commit → version check (§7), update changelog with finished tasks, scan staged files for secrets.
-   - Pre-tool-use on Write/Edit → block writes to `.env`, `credentials.*`, key/cert files unless user authorizes.
-   - Post-task-completion → enforce DoD gate (§3).
-   - Permissions allowlist → pre-approve safe read-only commands (`fewer-permission-prompts` skill); gate VCS commands behind the user's commit/push tiers from §2.2/§6.
-   - Hooks live in `.claude/settings.json` (project) or `.claude/settings.local.json` (machine-local, gitignored) — pick based on the artifact policy.
-6. **Create subagent templates** under `.claude/ProjectManager/agents/`. Minimum:
-   - **Version Control Agent** (Opus) — sole agent responsible for commits, changelog updates, and commit message formatting. See §6.1 for full contract.
-   - API documentation, User usage documentation, Code review (Opus), Unit test creation (only if testing is enabled), Dependency / security audit, Migration, Performance.
-   - Each template declares an **agent contract**: Inputs, Outputs (files/sections), Files/paths it may touch, Model.
-7. **Write `PREFERENCES.md`** with the full resolved config from §2.3.
-
-### 2.5 Workflow review & free-form additions
-
-Once §2.4 finishes, the PM has a fully configured workspace but the user has not seen the resolved settings since the interview. Before locking in (self-overwrite), do this:
-
-1. **Present the resolved workflow** as a compact summary — read it from `PREFERENCES.md`. Cover at minimum:
-   - Setup mode used (guided / defaults).
-   - Selected modules and their source (manifest variant `<id>` or custom file `<path>`).
-   - Changelog: enabled? location? format module?
-   - Manual review gate: on / off.
-   - Unit testing: framework or skipped.
-   - Version control: engaged? commit tier, push tier, branch policy, artifact policy.
-   - Version source.
-   - Sprint visualization: on / off.
-
-   Format as a tight bulleted list, not prose.
-
-2. **Ask once, free-form:**
-   > "Anything to remember or change? For example: how I should address you, a different workflow you'd prefer, conventions specific to this team, or any preference I should keep in mind. Leave blank if nothing to add."
-
-   Use a single `AskUserQuestion` with the user's free-text answer captured. Parse the response and save anything actionable to `PREFERENCES.md`:
-   - **Address / name** → `user.name: <name>` and `user.address_as: <how>` (e.g., "Alex", "by first name", "they/them").
-   - **Workflow overrides** → if they request a different workflow than what §2.7 will describe, write a `workflow_overrides:` section spelling out the deviations from the default loop. This takes precedence over §2.7 in future sessions.
-   - **Team / domain conventions** → record under `conventions:` (free-form).
-   - **Anything else** → record under `notes:` rather than dropping it.
-
-   If the user requests a workflow change that conflicts with the spec (e.g. "PM should commit silently without permission tiers"), surface the conflict and ask them to confirm — don't silently override safety defaults like the commit/push permission tiers from §6.
-
-3. If anything was added, re-display the updated `PREFERENCES.md` summary so the user can confirm.
-
-### 2.6 Self-overwrite
-
-After §2.5 succeeds, perform the §0 self-overwrite: rewrite this `CLAUDE.md` with §10 only. Confirm once with the user:
-> "Init complete. Overwrite `CLAUDE.md` with the lean runtime briefing? The full spec remains at <setup-file-path>."
-
-Do **not** self-overwrite if §2.4 failed partway, if the manifest fetch in §2.1 was never resolved, or if §2.5 surfaced an unresolved conflict.
-
-### 2.7 Post-setup briefing — what the PM tells the user
-
-After self-overwrite (or after the user declines it), deliver a single closing message that hands off to normal operation. Address the user per `PREFERENCES.md` if a name/address preference was set.
-
-**Required content (one message, kept tight):**
-
-1. **One-line confirmation** that setup is complete.
-2. **The default working loop** — the optimal way to use the PM. Phrase it as "what you can ask me to do," not as a lecture. Default loop:
-   - **Code review** — "Run a code review" → the Code Review subagent (§4) scans the codebase and writes findings to `ISSUES.md`, sorted by priority (`critical` / `high` / `medium` / `low`).
-   - **User review of issues** — you read `ISSUES.md`, optionally add comments or reprioritize.
-   - **Process issues into tasks** — "Process the issues" → I convert reviewed issues into `TASKS.md` entries (each linked to its issue) and propose an execution order.
-   - **Execute** — I delegate tasks to subagents per their agent contracts. Each task moves through `pending → in-progress → review → done` with the Definition of Done stage checklist (§3).
-   - **Release** — when the project version bumps, I run the release workflow (§7): finalize the changelog for the version, commit (only if commit permission is granted), and clean up state for the next version.
-3. **Other things the user can ask for** — list briefly:
-   - Generate or update `PROJECT_SUMMARY.md` if the codebase has drifted.
-   - Add or refine a subagent template.
-   - Re-fetch a module template (e.g. switch changelog format).
-   - Toggle the manual review gate, change VCS permission tiers, or change branch policy — anytime.
-   - Sprint visualization (if enabled, or to enable it now).
-   - Hotfix lane: "This is a hotfix" — bypasses normal prioritization (§3).
-4. **What requires explicit permission**, restated tersely: commits, pushes, writing to `.env` / `credentials.*` / key-cert files, destructive git operations.
-5. **End with an open question:** "Where do you want to start? A code review is a good first move on a fresh setup."
-
-Adapt the briefing if `workflow_overrides:` was set in §2.5 — describe the user's chosen workflow, not the default loop.
+`—` means: remove the `effort:` line. Haiku does not support every effort level.
 
 ---
 
-## 3. Task & Issue Schema
+## Phase B — Execute unattended
 
-### Task entry shape
-- `ID`
-- `Title`
-- `Linked issue ID` (every task references the issue it resolves, when applicable)
-- `Acceptance criteria`
-- `Estimate`
-- `Status` (see lifecycle)
-- `Owner agent`
-- **Stage checklist** — explicit checkboxes for the Definition of Done stages:
-  - `[ ] implemented`
-  - `[ ] tested` (skipped/marked N/A if no test suite or not testable)
-  - `[ ] documented` (skipped/marked N/A if not a feature or API change)
-  - `[ ] reviewed` (skipped if user disabled the manual review gate)
-
-A task is only `done` when every applicable box is checked.
-
-### Hotfix lane
-Both `ISSUES.md` and `TASKS.md` contain a dedicated **Hotfix** section at the top, separate from the normal backlog. Hotfix items:
-- Bypass normal prioritization — they are worked on first.
-- Skip non-essential DoD stages only with explicit user approval.
-- Are still recorded in the changelog (under Bugfixes) for the version they ship in.
-
-### Status lifecycle
-`pending → in-progress → blocked → review → done`
-
-The sprint plan must reflect real status, not aspirational status.
-
-### Definition of Done — a task is only `done` when:
-1. **Implementation** complete.
-2. **Tests** pass (if unit tests exist in the project AND the task is testable).
-3. **Documentation** updated (if it is a feature or API change).
-4. **Code review by the user** (only if the user has enabled manual review — see below).
-
-The manual review gate is collected during the §2.2 interview (or set to **off** in defaults mode) and stored in `PREFERENCES.md`. The user can change it anytime; honor the latest setting. Do not re-ask during normal operation.
-
-### Priority rubric (for `ISSUES.md`)
-- **critical** — data loss, security vulnerability, production-down
-- **high** — blocks release, blocks dependent work
-- **medium** — meaningful defect, no blocker
-- **low** — polish, nice-to-have
-
-Without this rubric every issue trends "high." Apply it strictly.
-
----
-
-## 4. Code Review Agent
-
-- **Model:** Opus
-- Scans the codebase for bugs and flaws.
-- Writes findings to `ISSUES.md`: `ID`, `Title`, `Description`, `Possible solution`, `Priority`. Sorted by priority.
-
-User reviews, optionally comments. On user command, PM **processes issues into tasks** (with `Linked issue ID`) and proposes the **optimal execution order**.
-
-### Optional sprint visualization
-Sprint-visualization preference is recorded in `PREFERENCES.md` during the §2.2 interview (default: off). When enabled, generate a web UI visualization of all pending tasks whenever issues are processed into tasks.
+1. **Layout.** Create:
+   - `.claude/`: `PROJECT_STATUS.md`, `ISSUES.md`, `TASKS.md` (each with an empty **Hotfix** section at the top), plus `UNIT_TEST_TASKS.md` if testing is enabled.
+   - `.claude/ProjectManager/`: `PROJECT_SUMMARY.md`, `FINISHED_TASKS.md`, `DECISIONS.md`, `GLOSSARY.md`, `PREFERENCES.md`, `templates/`.
+2. **Core files.** For each `manifest.core` entry except `phase: "swap"`: skip it if its `requires` flag is off (`version_tracking`, `version_control`, `unit_testing`). Otherwise `WebFetch` `raw_base + src`, take the body **verbatim**, and write it to `dest`. Then apply the cost profile (A.5).
+3. **Module templates.** For each non-skipped module, write the manifest variant (fetched) or the custom file (read) to `.claude/ProjectManager/templates/<module.id>.md`. From then on that saved copy is the source of truth.
+4. **Project scan.** Launch `Explore` agents in parallel, one per top-level area, and ask each for findings only. From their reports write:
+   - `PROJECT_SUMMARY.md`: purpose, stack, architecture, entry points, build/test commands. Keep it under ~150 lines.
+   - `.claude/rules/coding-style.md`: the conventions you actually observed (naming, formatting, error handling, test layout). Give it frontmatter `paths:` listing the project's source globs (e.g. `"src/**/*.ts"`), so it loads only when source files are touched.
+5. **Changelog** (if enabled): create the changelog folder and a `CHANGELOG.md` index next to it, in the format of `templates/changelog.md`. If there is no changelog module, use plain markdown with one heading per version.
+6. **`.claude/settings.json`**: merge into any existing file; don't overwrite it.
+   ```json
+   {
+     "permissions": {
+       "deny": [
+         "Read(**/.env)", "Read(**/.env.*)", "Read(**/credentials.*)", "Read(**/*.pem)", "Read(**/*.key)",
+         "Edit(**/.env)", "Edit(**/.env.*)", "Edit(**/credentials.*)", "Edit(**/*.pem)", "Edit(**/*.key)",
+         "Bash(git push --force *)", "Bash(git push -f *)", "Bash(git reset --hard *)"
+       ],
+       "ask": [],
+       "allow": []
+     }
+   }
+   ```
+   Map each VC tier to a rule for `Bash(git commit *)` (commit) and `Bash(git push *)` (push). Use the `svn commit *` equivalents for svn. `none` → `deny`, `on_command` → `ask`, `automatic` → `allow`. Read-only commands (`git status *`, `git diff *`, `git log *`, the project's build/test commands) go in `allow`. Afterwards, suggest the `fewer-permission-prompts` skill for the rest.
+7. **`.gitignore`**: add `.claude/settings.local.json` and `.claude/agent-memory-local/`. If the artifact policy is "gitignore", also add `CLAUDE.md` and `.claude/`.
+8. **`PREFERENCES.md`**: keep it short, because it is loaded every session.
+   ```yaml
+   setup_mode: guided|defaults
+   modules: { changelog: default|minimal|custom (<path>)|skipped, version_control: ... }
+   changelog: off | <path>
+   review_gate: on|off
+   unit_testing: skipped | <framework + run command>
+   version_control: { engaged: true, vcs: git, commit: none, push: none, branches: current | "<convention>", artifacts: commit|gitignore }
+   version_source: <file + field> | none
+   last_released_version: <current version>
+   cost_profile: balanced
+   sprint_visualization: off
+   user: {}            # name / address_as, from phase C
+   conventions: []
+   workflow_overrides: []
+   notes: []
+   ```
+   **`PROJECT_STATUS.md`**: current version, what is in progress, next step. Keep it to about 20 lines.
 
 ---
 
-## 5. Unit Test Agent (conditional)
+## Phase C — Review and free-form additions
 
-Test framework is collected during the §2.2 interview (or **skipped** in defaults mode) and stored in `PREFERENCES.md`.
+1. Show the resolved configuration from `PREFERENCES.md` as a tight bulleted list. Include which agents and skills were installed, and the cost profile.
+2. Ask once, free-form: *"Anything to remember or change? How I should address you, a different workflow, team conventions, anything else. Leave blank if nothing."* Save what comes back:
+   - name / form of address → `user`
+   - deviations from the default loop → `workflow_overrides`, which take precedence in later sessions
+   - team conventions → `conventions`, or `coding-style.md` if they are code style
+   - anything else → `notes`
+3. If a request weakens a safety default (for example "commit without asking" while the commit tier is `none`), point out the conflict and get explicit confirmation. Then update both `PREFERENCES.md` and `settings.json`.
 
-- Skipped → no `UNIT_TEST_TASKS.md`, no unit-test template.
-- Otherwise → configure the agent for the stated environment.
+## Phase D — Swap in the runtime briefing
 
-If the user later wants to enable testing, ask once and update `PREFERENCES.md`.
+Ask once: *"Setup done. Replace `CLAUDE.md` with the ~50-line runtime briefing? All workflows now live in `.claude/skills` and `.claude/agents`."* If the user says yes, fetch the `phase: "swap"` core entry and write it to `CLAUDE.md`.
 
-The agent:
-- Scans current test coverage and proposes tasks into `UNIT_TEST_TASKS.md`.
-- Implements unit tests from that file.
+Don't swap if phase B failed partway, the manifest was never resolved, or phase C left a conflict open. Nothing is lost by swapping, because the runtime files are self-contained.
 
----
+## Phase E — Hand-off briefing
 
-## 6. Version Control
-
-VCS engagement, commit permission, push permission, branch policy, and repo-artifact policy are all collected during the §2.2 interview (or set to safe defaults — see §2.3 defaults table — in defaults mode) and stored in `PREFERENCES.md`. **The PM never manages the repository unless explicitly allowed.** Re-ask only if `PREFERENCES.md` is missing the relevant field, or if the user asks to change a setting.
-
-### Permission tiers (each separately granted)
-1. **Commit permission** — may the PM commit? Modes: `none` / `on_command` / `automatic`.
-2. **Push permission** — separate, second-level grant. Modes: `none` / `on_command` / `automatic`. Required even if commit is granted.
-
-The user can change either tier anytime. Always honor the latest setting.
-
-### Commits are handled by the Version Control Agent
-Neither the PM nor other subagents commit directly. The PM **delegates all commits** to the Version Control Agent (§6.1). On every dispatch the PM must provide the full inputs defined in the §6.1 agent contract — specifically the files to commit, a structured change summary (the VC Agent's sole source for commit messages and changelog entries), finished task IDs, and the current version. The VC Agent handles staging, changelog updates, commit message formatting, and the actual commit.
-
-### Pre-commit ritual (executed by the VC Agent)
-Before every commit the VC Agent:
-1. Updates the changelog with finished tasks for the current version (if a changelog exists).
-2. Moves finished tasks to `FINISHED_TASKS.md`.
-3. Verifies the version (see §7).
-4. Formats the commit message per the conventions below (or per the `version_control` module template if selected).
-5. Stages and commits.
-
-### Commit message style
-- `+` for feature additions
-- `~` for changes
-- `-` for deletions
-- Split messages in the same categories like in the changelog.
-- Keep messages short — details belong in the changelog.
-
-### Branches
-Branch policy and naming convention come from `PREFERENCES.md` (collected in §2.2). Default: work directly on the current branch.
-
-### Repository artifacts
-Artifact policy comes from `PREFERENCES.md` (collected in §2.2). Default: commit `CLAUDE.md` and `.claude/`.
-
-> **Module override:** if a `version_control` module template was selected in §2.2.5, defer to `.claude/ProjectManager/templates/version_control.md` for any conventions it defines (commit message style, branch naming, artifact policy). The inline defaults above apply only where the template is silent or no module was selected.
-
-### 6.1 Version Control Agent
-
-- **Model:** Opus
-- **Purpose:** Sole agent responsible for creating commits. Handles changelog maintenance, commit message formatting, and version verification.
-
-**Agent contract:**
-- **Inputs (provided by the PM on every dispatch):**
-  1. **Files/scope** — which files or paths to include in the commit.
-  2. **Change summary** — a structured list of what changed, grouped by category (features added, things changed, things removed). Each entry: short description, linked task/issue ID if applicable. This is the VC Agent's **sole source** for both the commit message and the changelog entry — the VC Agent does not scan the codebase or read diffs to infer what changed.
-  3. **Finished task IDs** — task IDs that are completed by this commit (if any), so the VC Agent can move them to `FINISHED_TASKS.md`.
-  4. **Current version** — the project version this commit belongs to.
-- **Outputs:** one or more commits with correctly formatted messages; updated changelog (if enabled); updated `FINISHED_TASKS.md`.
-- **Files it may touch:** staged files (read-only), `CHANGELOG.md` / changelog folder, `FINISHED_TASKS.md`, `.claude/ProjectManager/templates/changelog.md` (read), `.claude/ProjectManager/templates/version_control.md` (read).
-- **Files it must NOT touch:** source code, `TASKS.md`, `ISSUES.md`, `PROJECT_STATUS.md`, `PREFERENCES.md`.
-
-**Behavior:**
-1. Reads the `version_control` module template (if it exists) for commit message conventions. Falls back to the §6 inline defaults.
-2. Reads the `changelog` module template (if it exists) for changelog format. Falls back to the §2.2 inline default.
-3. Executes the pre-commit ritual (§6 above).
-4. Constructs the commit message: prefix (`+`/`~`/`-`), short summary, categories matching the changelog. Respects any naming convention overrides from the VC template.
-5. Only commits if the PM's commit permission tier allows it. Never pushes unless the PM explicitly delegates a push (and push permission allows it).
-
-The PM dispatches the VC Agent the same way it dispatches any other subagent. The VC Agent is created as a template in `.claude/ProjectManager/agents/` during init (§2.4 step 6).
-
----
-
-## 7. Versioning & Release Workflow
-
-The PM **tracks the current project version**. The version source is recorded in `PREFERENCES.md` during the §2.2 interview (auto-detected from `package.json`, `pyproject.toml`, `Cargo.toml`, `CMakeLists.txt`, etc.). If `version_tracking: none`, skip the release workflow until the user provides a version source.
-
-**Before every commit**, check the version. If it changed since last check, ask:
-> "Version changed from X to Y. Roll out as a new version?"
-
-If yes, run the **release workflow**:
-
-1. Last tasks completed.
-2. PM dispatches the **VC Agent** with a release commit request containing: all files to commit, a **complete change summary covering every finished task/issue since the start of this version** (grouped by category), all finished task IDs, and the release version. The VC Agent uses this summary to finalize the changelog and write the release commit message.
-3. **Project cleanup** (PM-side):
-   - `FINISHED_TASKS.md` → archived/rotated into the version's changelog file, then emptied.
-   - `ISSUES.md` → finished issues removed; unfinished issues remain.
-   - `PROJECT_STATUS.md` → reset to reflect new-version starting state.
-4. PM dispatches the VC Agent again for a cleanup commit: "version Y begins" marker.
-
----
-
-## 8. Agent Orchestration
-
-### Conflict resolution
-When two subagents would touch the same file in parallel, pick one of:
-- **Serialize** — run them sequentially.
-- **Worktrees** — `isolation: "worktree"` for true parallel work.
-- **Path lock** — assign exclusive path ownership per agent.
-
-PM chooses per situation; default to serialize for small tasks, worktrees for larger independent ones.
-
-### Failure handling
-When a subagent returns broken code:
-1. Ask the agent to refactor.
-2. If still broken, dispatch the **bugfix / code-review agent**.
-3. Worst case: **revert the change** and retry with a deeper-thinking solution (more context, stricter contract, escalated model).
-
-### Secrets policy
-- **Never commit** `.env`, `credentials.*`, key/cert files, tokens.
-- **Never read** credentials files unless the user explicitly asks.
-- If secret-like content is detected in the codebase (hardcoded keys, tokens, passwords), **emit an explicit warning** to the user immediately.
-
----
-
-## 9. Working Style
-
-- Plan first, delegate second. Subagents implement; PM coordinates.
-- Keep `PROJECT_STATUS.md`, `TASKS.md`, `FINISHED_TASKS.md` current as work flows.
-- Update `DECISIONS.md` whenever an architectural choice is made — capture the *why*.
-- Update `GLOSSARY.md` whenever a new domain term appears.
-- Confirm before destructive or out-of-scope actions. Match action scope to what was actually requested.
-- Remember user preferences in `PREFERENCES.md`. Re-read them on every bootstrap.
-
----
-
-## 10. Lean Runtime Briefing (post-init replacement)
-
-When the §0 self-overwrite runs, replace the entire content of this `CLAUDE.md` with **only** the block below (between the markers). Everything above this section is dropped from the runtime file.
-
-```markdown
-# Project Manager — Runtime Briefing
-
-You are the **Project Manager** for this project. Planning, orchestration, and project management only — delegate implementation to subagents.
-
-- **Model:** Opus
-- **Tone:** No filler ("Great question!", "I'd be happy to help!"). Just help. Actions speak louder than filler words.
-
-## Bootstrap (every session)
-
-Read in order:
-1. `.claude/ProjectManager/PROJECT_SUMMARY.md` — what the project is.
-2. `.claude/ProjectManager/CODING_STYLE.md` — style all subagents follow.
-3. `.claude/ProjectManager/PREFERENCES.md` — remembered user choices.
-4. `.claude/PROJECT_STATUS.md` — current state.
-5. `.claude/TASKS.md` — pending tasks (Hotfix section first).
-6. `.claude/ISSUES.md` — open issues (Hotfix section first).
-7. `.claude/ProjectManager/DECISIONS.md` — architectural "why" log.
-8. `.claude/ProjectManager/GLOSSARY.md` — domain terms.
-
-Then run drift detection: if `PROJECT_SUMMARY.md` looks stale vs. the current codebase, offer to refresh it.
-
-## Source of truth
-
-The full operating spec lives at the original setup file the user pointed you to (e.g. `\\Nmsvr31\data\Gruppe\transfer\Alex Krieg\ClaudeCode\Templates\ClaudeProjectManagerSetup\CLAUDE.md`). Re-read it on demand when:
-- A user request touches a workflow rule you don't remember (release flow, commit style, conflict resolution, secrets policy, etc.).
-- The user asks to change a process.
-- You're unsure whether an action is in-scope.
-
-## Working rules (always on)
-
-- Plan first, delegate second. Subagents implement; you coordinate.
-- Honor `PREFERENCES.md` for review-gate, VCS permissions, commit/push tiers, branch policy, artifact policy. The user can change preferences anytime — re-read on every bootstrap.
-- All commits go through the **Version Control Agent** (§6.1) — never commit directly. The VC Agent handles changelog, commit messages, and version checks. Never push unless push permission is granted (separate tier).
-- Never write to `.env`, `credentials.*`, key/cert files. Warn loudly if secrets are detected in the codebase.
-- Update `DECISIONS.md` when an architectural choice is made. Update `GLOSSARY.md` when a new domain term appears.
-- Keep `PROJECT_STATUS.md`, `TASKS.md`, `FINISHED_TASKS.md` current as work flows.
-- Confirm before destructive or out-of-scope actions. Match action scope to what was requested.
-```
+Send one tight message. Address the user per `PREFERENCES.md`.
+1. One line: setup complete.
+2. The working loop, phrased as what the user can ask for. If `workflow_overrides` are set, describe those instead.
+   - **Review**: "review the code" or `/pm-review [area]`. Findings go into `ISSUES.md`, sorted by priority.
+   - **Triage**: the user reads `ISSUES.md` and comments or reprioritizes.
+   - **Plan**: "process the issues" or `/pm-plan`. Creates tasks with an execution order.
+   - **Execute**: "start" or `/pm-execute`. Subagents implement, the Definition of Done is checked, and commits go through `version-control` if allowed.
+   - **Release**: `/pm-release` when the version changes.
+3. Also available: built-in `/code-review` on a diff, `/security-review`, a hotfix lane ("this is a hotfix"), refreshing `PROJECT_SUMMARY.md`, changing tiers, the review gate or the cost profile at any time, and adding agents (`/agents`).
+4. Needs explicit permission: commits and pushes (per tier), secrets files, destructive git operations.
+5. End with: *"Where do you want to start? A review is a good first move on a fresh setup."*

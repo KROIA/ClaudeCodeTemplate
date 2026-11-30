@@ -1,6 +1,6 @@
 # Version Control Template — Default
 
-This template defines version-control conventions for the project. The Project Manager defers to this file for commit-message format, branch naming, and repository-artifact policy (see §6 of the PM spec). Anything this file leaves unspecified falls back to the PM spec's inline defaults.
+This template defines version-control conventions for the project. The `version-control` agent (`.claude/agents/version-control.md`) reads this file for commit-message format, branch naming, and release/tag flow. Permission tiers live in `PREFERENCES.md` and are enforced by `.claude/settings.json`. Anything this file leaves unspecified falls back to the agent's built-in defaults.
 
 Git-flavored throughout. SVN notes are inline where behavior differs.
 
@@ -120,7 +120,7 @@ Rules:
 ### Default branch
 
 - `main` is the integration branch. It is always releasable.
-- Direct commits to `main` are forbidden once the project has more than one contributor. Until then, the PM may commit to `main` if commit permission is granted.
+- Direct commits to `main` are forbidden once the project has more than one contributor. Until then, the `version-control` agent may commit to `main` if commit permission is granted.
 - Long-lived feature branches: avoid. If a feature needs > 2 weeks, split it.
 
 ### Merging
@@ -142,7 +142,9 @@ Decide per-project, default opinions below:
 | `.claude/PROJECT_STATUS.md`, `TASKS.md`, `ISSUES.md` | **commit** | Shared work state. |
 | `.claude/ProjectManager/` | **commit** | Durable PM context (decisions, glossary, templates). |
 | `.claude/settings.json` | **commit** | Shared harness config. |
-| `.claude/settings.local.json` | **gitignore** | Per-machine overrides; may contain local paths. |
+| `.claude/agents/`, `.claude/skills/`, `.claude/rules/` | **commit** | Shared subagents, workflows, and path-scoped rules. |
+| `.claude/agent-memory/` | **commit** | Project-scoped subagent memory (e.g. reviewer's known false positives). |
+| `.claude/settings.local.json`, `.claude/agent-memory-local/` | **gitignore** | Per-machine overrides and memory; may contain local paths. |
 | `.env`, `credentials.*`, `*.key`, `*.pem` | **gitignore** | Secrets. Never commit. |
 | Build outputs (`dist/`, `build/`, `target/`) | **gitignore** | Reproducible from source. |
 | Lockfiles (`package-lock.json`, `Cargo.lock`, `poetry.lock`) | **commit** | Reproducible builds. Exception: library projects may omit. |
@@ -153,9 +155,9 @@ The PM must ask before changing this policy.
 
 ## 4. Release flow
 
-The release workflow (§7 of the PM spec) interacts with version control:
+The `pm-release` skill interacts with version control:
 
-1. PM creates `release/<version>` branch.
+1. The `version-control` agent creates the `release/<version>` branch (only if the branch policy uses feature branches; otherwise release from the current branch).
 2. Final tasks land on the release branch.
 3. Changelog file for the version is completed (per the changelog template).
 4. Tag the release commit: `git tag -a v<version> -m "Release <version>"`. Annotated tags only — lightweight tags lose author/date metadata.
@@ -180,19 +182,16 @@ If the project uses SVN instead of git:
 
 - Branches and tags live under `branches/` and `tags/` in the repo layout. Same naming convention as §2 applies.
 - Squash-merge has no native equivalent — use `svn merge` with `--reintegrate` for feature branches and accept that history is preserved.
-- `svn commit` requires the same permission tier as `git commit` per the PM spec §6.
+- `svn commit` requires the same permission tier as `git commit` (map it in `settings.json` the same way).
 - No equivalent to `.gitignore` — use `svn:ignore` properties on directories.
 
 ---
 
-## 6. PM behavior summary
+## 6. Behavior summary
 
-The Project Manager:
-
-- **Always** prefixes body entries (not subjects) with the type chars from §1.
-- **Never** commits without commit permission (PM spec §6).
-- **Never** pushes without push permission (separate tier, PM spec §6).
-- **Always** runs the pre-commit ritual from PM spec §6 (changelog update, finished-task move, version check, secret scan).
-- **Only** the PM commits — subagents never commit (PM spec §6).
-- **Confirms** before destructive operations: force-push, branch deletion, history rewrite, tag deletion.
-- **Refuses** to bypass hooks (`--no-verify`, `--no-gpg-sign`) unless the user explicitly opts in for a specific commit.
+- **Only** the `version-control` agent commits. The PM and other subagents never do.
+- Body entries (not subjects) are always prefixed with the type chars from §1.
+- No commit without commit permission, no push without push permission (separate tiers; `settings.json` enforces both).
+- Every commit runs the agent's ritual: changelog update, finished-task move, secret scan. The PM checks the version before dispatching.
+- Destructive operations (force-push, branch deletion, history rewrite, tag deletion) need explicit user confirmation.
+- Hooks are never bypassed (`--no-verify`, `--no-gpg-sign`) unless the user explicitly opts in for a specific commit.
