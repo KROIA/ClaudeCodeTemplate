@@ -31,6 +31,7 @@ Die Datei [`ClaudeProjectManagerSetup/CLAUDE.md`](./ClaudeProjectManagerSetup/CL
   - **Permissions** in `.claude/settings.json` — Secrets-Sperre und Commit/Push-Stufen (`none`/`on_command`/`automatic` → `deny`/`ask`/`allow`) werden vom Harness erzwungen, nicht per Prompt.
 - **Kostenprofile** (Balanced / Quality / Economy) steuern, welche Subagenten auf Opus, Sonnet oder Haiku laufen.
 - Tracking unter `.claude/` (PROJECT_STATUS, ISSUES, TASKS, …) mit Hotfix-Spur, Status-Lifecycle, Definition of Done, Prioritätsraster.
+- **Alternativ: Kanban-Board** ([ClaudeKanbanBoard](https://github.com/KROIA/ClaudeKanbanBoard)) als einziger Tracker statt der Markdown-Dateien. Wird bei jedem Setup gefragt (auch im Defaults-Modus), mit Link zum Repo. Das Board-Tool wird über die Umgebungsvariable `CLAUDE_KANBAN_BOARD` gefunden, sonst fragt Claude nach dem Pfad. Die angepassten Skills/Agents/Briefing liegen unter [`ClaudeProjectManagerSetup/scaffold-kanban/`](./ClaudeProjectManagerSetup/scaffold-kanban/) (`kanban_src` in `manifest.json`).
 - Versionsverwaltung über einen dedizierten Version-Control-Agenten, Commit-Stil (`+`, `~`, `-`), Release-Workflow mit Changelog-Pflege.
 - **Runtime-Briefing nach Init:** Die Setup-`CLAUDE.md` wird durch ein ~50-Zeilen-Briefing ersetzt; alle Workflows liegen danach selbständig in `.claude/`.
 

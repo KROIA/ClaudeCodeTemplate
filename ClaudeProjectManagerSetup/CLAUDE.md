@@ -14,6 +14,7 @@ Setup installs native Claude Code building blocks that load **only when needed**
 | Coding style | `.claude/rules/coding-style.md` (`paths:`-scoped) | When source files are touched |
 | Secrets + commit/push gates | `.claude/settings.json` `permissions` | Enforced by the harness, 0 tokens |
 | Durable notes | `.claude/ProjectManager/` | Read on demand |
+| Issues + tasks (kanban option) | Kanban board `.tracker/`, MCP server `kanban` | MCP instructions + tool calls; replaces the markdown tracking files |
 
 ## 0. Detect state
 
@@ -23,10 +24,18 @@ If `.claude/ProjectManager/PREFERENCES.md` already exists, init has already run.
 
 ## Phase A — Ask upfront
 
-### A.1 Setup mode
-Use `AskUserQuestion`:
-- **Guided**: about 8 quick questions, then everything else runs unattended.
-- **Defaults**: no questions. Uses the defaults table (A.4). Everything can be changed later.
+### A.1 Setup mode and task tracking
+Use one `AskUserQuestion` call with two questions. Ask the tracking question in **both** modes, because it is never defaulted:
+- **Setup mode**
+  - **Guided**: about 8 quick questions, then everything else runs unattended.
+  - **Defaults**: no further questions. Uses the defaults table (A.4). Everything can be changed later.
+- **Task tracking**
+  - **Kanban board**: issues and tasks live on a Claude Kanban Board (`.tracker/`, MCP server `kanban`). The user watches and triages them in the browser. There are no markdown tracking files. The option's description must include the plain URL `https://github.com/KROIA/ClaudeKanbanBoard` (from `manifest.kanban.repo`), written out rather than as a markdown link, so the user can look at the board before deciding.
+  - **Markdown files**: `ISSUES.md` / `TASKS.md` / `FINISHED_TASKS.md` under `.claude/`.
+
+If kanban is chosen, locate the board app now. Read the environment variable `CLAUDE_KANBAN_BOARD`, which is the folder that contains `kanban.py`. If it is unset, or `kanban.py` isn't in that folder, ask for the path to the board app folder. Mention `manifest.kanban.repo` in case it isn't installed, and offer markdown tracking as a fallback. Check the path with `python "<folder>/kanban.py" --help`. From here on, `KANBAN` means `<folder>/kanban.py` with forward slashes.
+
+If the user names an existing shared board ("use board Mods"), remember the name. Otherwise the project gets its own board in `.tracker/`.
 
 ### A.2 Fetch the manifest (both modes, once)
 `WebFetch` `https://raw.githubusercontent.com/KROIA/ClaudeCodeTemplate/main/manifest.json` and keep the parsed result for the rest of init. If it fails, tell the user the URL and the reason, then ask whether to paste the body, retry, or abort. Don't fall back silently.
@@ -50,6 +59,7 @@ Used verbatim in defaults mode, and for any guided question the user leaves blan
 
 | Decision | Default |
 |---|---|
+| Task tracking | **no default**: always asked in A.1 |
 | Changelog | `.claude/changelogs/` |
 | Modules | First manifest variant if `skippable: false`; otherwise the first variant for `changelog` and `version_control`, and skipped for the rest. Never a custom file. |
 | Review gate | off |
@@ -83,9 +93,10 @@ The main PM session runs on whatever model the user picked (`/model`). Opus is r
 ## Phase B — Execute unattended
 
 1. **Layout.** Create:
-   - `.claude/`: `PROJECT_STATUS.md`, `ISSUES.md`, `TASKS.md` (each with an empty **Hotfix** section at the top), plus `UNIT_TEST_TASKS.md` if testing is enabled.
-   - `.claude/ProjectManager/`: `PROJECT_SUMMARY.md`, `FINISHED_TASKS.md`, `DECISIONS.md`, `GLOSSARY.md`, `PREFERENCES.md`, `templates/`.
-2. **Core files.** For each `manifest.core` entry except `phase: "swap"`: skip it if its `requires` flag is off (`version_tracking`, `version_control`, `unit_testing`). Otherwise `WebFetch` `raw_base + src`, take the body **verbatim**, and write it to `dest`. Then apply the cost profile (A.5).
+   - `.claude/`: `PROJECT_STATUS.md`. **Markdown tracking only:** also `ISSUES.md` and `TASKS.md` (each with an empty **Hotfix** section at the top), plus `UNIT_TEST_TASKS.md` if testing is enabled.
+   - `.claude/ProjectManager/`: `PROJECT_SUMMARY.md`, `DECISIONS.md`, `GLOSSARY.md`, `PREFERENCES.md`, `templates/`. **Markdown tracking only:** also `FINISHED_TASKS.md`.
+   - **Kanban tracking:** never create `ISSUES.md`, `TASKS.md`, `UNIT_TEST_TASKS.md` or `FINISHED_TASKS.md`.
+2. **Core files.** For each `manifest.core` entry except `phase: "swap"`: skip it if its `requires` flag is off (`version_tracking`, `version_control`, `unit_testing`). Otherwise `WebFetch` `raw_base + src`, take the body **verbatim**, and write it to `dest`. With kanban tracking, fetch `kanban_src` instead of `src` wherever an entry has one. Then apply the cost profile (A.5).
 3. **Module templates.** For each non-skipped module, write the manifest variant (fetched) or the custom file (read) to `.claude/ProjectManager/templates/<module.id>.md`. From then on that saved copy is the source of truth.
 4. **Project scan.** Launch `Explore` agents in parallel, one per top-level area, and ask each for findings only. From their reports write:
    - `PROJECT_SUMMARY.md`: purpose, stack, architecture, entry points, build/test commands. Keep it under ~150 lines.
@@ -106,10 +117,17 @@ The main PM session runs on whatever model the user picked (`/model`). Opus is r
    }
    ```
    Map each VC tier to a rule for `Bash(git commit *)` (commit) and `Bash(git push *)` (push). Use the `svn commit *` equivalents for svn. `none` → `deny`, `on_command` → `ask`, `automatic` → `allow`. Read-only commands (`git status *`, `git diff *`, `git log *`, the project's build/test commands) go in `allow`. Afterwards, suggest the `fewer-permission-prompts` skill for the rest.
-7. **`.gitignore`**: add `.claude/settings.local.json` and `.claude/agent-memory-local/`. If the artifact policy is "gitignore", also add `CLAUDE.md` and `.claude/`.
+7. **`.gitignore`**: add `.claude/settings.local.json` and `.claude/agent-memory-local/`. If the artifact policy is "gitignore", also add `CLAUDE.md` and `.claude/`. With kanban tracking, also add `.mcp.json`, because it holds the machine-specific path to `kanban.py`. With kanban tracking and the "gitignore" artifact policy, add `.tracker/` as well.
+7a. **Kanban board** (kanban tracking only). Run these from the project root:
+   - Pick a prefix of 2–4 capital letters from the project name (`ShopBackend` → `SB`), unique on the board.
+   - Own board: `python KANBAN --dir .tracker init --name "<Project>" --prefix <PREFIX>`, then `python KANBAN --dir .tracker join <PREFIX>`.
+   - Shared board: `python KANBAN --board "<Name>" join <PREFIX>`. If the board name is unknown, ask for its folder and run `python KANBAN --dir "<folder>" init`.
+   - `join` writes the `kanban` server into `.mcp.json`, merging with existing servers, and appends a `Tasks live on the kanban board …` line to `CLAUDE.md`. Keep that line, because phase D re-appends it.
+   - Check: `python KANBAN --dir .tracker list` (or `--board "<Name>"`) runs without error.
 8. **`PREFERENCES.md`**: keep it short, because it is loaded every session.
    ```yaml
    setup_mode: guided|defaults
+   tracking: markdown | kanban { board: "<name>", prefix: <PREFIX>, dir: .tracker }
    modules: { changelog: default|minimal|custom (<path>)|skipped, version_control: ... }
    changelog: off | <path>
    review_gate: on|off
@@ -140,7 +158,7 @@ The main PM session runs on whatever model the user picked (`/model`). Opus is r
 
 ## Phase D — Swap in the runtime briefing
 
-Ask once: *"Setup done. Replace `CLAUDE.md` with the ~50-line runtime briefing? All workflows now live in `.claude/skills` and `.claude/agents`."* If the user says yes, fetch the `phase: "swap"` core entry and write it to `CLAUDE.md`.
+Ask once: *"Setup done. Replace `CLAUDE.md` with the ~50-line runtime briefing? All workflows now live in `.claude/skills` and `.claude/agents`."* If the user says yes, fetch the `phase: "swap"` core entry and write it to `CLAUDE.md`. With kanban tracking, fetch its `kanban_src` instead, then append the `Tasks live on the kanban board …` line from the pre-swap `CLAUDE.md` under its closing `## Kanban` heading. `join` won't re-add that line, because the new briefing already mentions the kanban board.
 
 Don't swap if phase B failed partway, the manifest was never resolved, or phase C left a conflict open. Nothing is lost by swapping, because the runtime files are self-contained.
 
@@ -148,7 +166,7 @@ Don't swap if phase B failed partway, the manifest was never resolved, or phase 
 
 Send one tight message. Address the user per `PREFERENCES.md`.
 1. One line: setup complete.
-2. The working loop, phrased as what the user can ask for. If `workflow_overrides` are set, describe those instead.
+2. The working loop, phrased as what the user can ask for. If `workflow_overrides` are set, describe those instead. With kanban tracking, phrase it around the board: findings land in the Inbox, the user triages by moving items to *To process*, and only those get planned and executed. Also say: restart Claude Code so the `kanban` MCP server loads, and open the board with `Kanban.bat <project folder>` or `python KANBAN --dir .tracker open`.
    - **Review**: "review the code" or `/pm-review [area]`. Findings go into `ISSUES.md`, sorted by priority.
    - **Triage**: the user reads `ISSUES.md` and comments or reprioritizes.
    - **Plan**: "process the issues" or `/pm-plan`. Creates tasks with an execution order.
